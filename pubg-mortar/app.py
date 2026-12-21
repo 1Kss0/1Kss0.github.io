@@ -32,6 +32,15 @@ DIM = "#7d8b9a"
 ACC = "#ffb02e"
 OK = "#4ade80"
 BAD = "#f87171"
+OFF = "#38434f"          # 没有该颜色标记时的暗色
+
+# 队伍标记颜色：1 号黄、2 号橙、3 号蓝、4 号绿
+SLOT_DEFS = (
+    (1, "黄", "#ffd400"),
+    (2, "橙", "#ff8f1f"),
+    (3, "蓝", "#4da3ff"),
+    (4, "绿", "#35d07f"),
+)
 
 DEFAULT_CFG = {
     "folder": "",
@@ -132,7 +141,7 @@ class App:
             x, y = pos
         else:
             x, y = 24, sh - 250
-        self.root.geometry("330x196+%d+%d" % (x, y))
+        self.root.geometry("342x272+%d+%d" % (x, y))
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         head = tk.Frame(self.root, bg=BG)
@@ -146,24 +155,42 @@ class App:
                   activebackground=BG2, activeforeground=FG, bd=0, relief="flat",
                   font=("Segoe UI", 11), cursor="hand2").pack(side="right", padx=(0, 6))
 
-        self.num = tk.Label(self.root, text="—", bg=BG, fg=FG,
-                            font=("Segoe UI Semibold", 46))
-        self.num.pack(anchor="w", padx=13, pady=(0, 0))
+        body = tk.Frame(self.root, bg=BG)
+        body.pack(fill="x", padx=12, pady=(2, 0))
+        body.grid_columnconfigure(2, minsize=92)
 
-        self.sub = tk.Label(self.root, text="等待截图…", bg=BG, fg=DIM,
-                            font=("Microsoft YaHei UI", 10))
-        self.sub.pack(anchor="w", padx=15)
+        self.rows = {}
+        for i, (no, name, color) in enumerate(SLOT_DEFS):
+            dot = tk.Label(body, text="●", bg=BG, fg=color,
+                           font=("Segoe UI", 12))
+            dot.grid(row=i, column=0, sticky="w")
+            cap = tk.Label(body, text="%d号%s" % (no, name), bg=BG, fg=DIM,
+                           font=("Microsoft YaHei UI", 9), width=5, anchor="w")
+            cap.grid(row=i, column=1, sticky="w")
+            dist = tk.Label(body, text="—", bg=BG, fg=OFF, width=4, anchor="e",
+                            font=("Segoe UI Semibold", 21))
+            dist.grid(row=i, column=2, sticky="e")
+            unit = tk.Label(body, text="m", bg=BG, fg=DIM,
+                            font=("Microsoft YaHei UI", 8))
+            unit.grid(row=i, column=3, sticky="w", padx=(2, 6))
+            detail = tk.Label(body, text="", bg=BG, fg=DIM,
+                              font=("Microsoft YaHei UI", 8), anchor="w")
+            detail.grid(row=i, column=4, sticky="w")
+            self.rows[no] = {"dot": dot, "dist": dist, "detail": detail}
+            for w in (dot, cap, dist, unit, detail):
+                w.bind("<Button-1>", self.start_drag)
+                w.bind("<B1-Motion>", self.do_drag)
+                w.bind("<ButtonRelease-1>", self.end_drag)
 
-        self.status = tk.Label(self.root, text="", bg=BG, fg=DIM,
+        self.status = tk.Label(self.root, text="等待截图…", bg=BG, fg=DIM,
                                font=("Microsoft YaHei UI", 8), justify="left",
-                               wraplength=300, anchor="w")
-        self.status.pack(anchor="w", padx=15, pady=(6, 0))
+                               wraplength=316, anchor="nw", height=2)
+        self.status.pack(anchor="w", padx=14, pady=(8, 0))
+        self.status.bind("<Button-1>", self.start_drag)
+        self.status.bind("<B1-Motion>", self.do_drag)
+        self.status.bind("<ButtonRelease-1>", self.end_drag)
 
         self.drag = None
-        for w in (self.num, self.sub, self.status):
-            w.bind("<Button-1>", self.start_drag)
-            w.bind("<B1-Motion>", self.do_drag)
-            w.bind("<ButtonRelease-1>", self.end_drag)
 
         self.root.after(100, self.pump)
 
@@ -192,51 +219,62 @@ class App:
         self.root.after(120, self.pump)
 
     def show_result(self, r):
-        c = r.get("chosen")
-        if not r.get("ok") or not c:
-            self.num.config(text="—", fg=DIM)
-            self.sub.config(text="没测出来")
-            self.status.config(text="；".join(r.get("warnings") or ["未知问题"]))
+        marks = sorted(int(m) for m in (self.cfg.get("marks") or []))
+        slots = r.get("slots") or {}
+
+        if not r.get("ok"):
+            for no, name, color in SLOT_DEFS:
+                row = self.rows[no]
+                row["dist"].config(text="—", fg=OFF)
+                row["dot"].config(fg=OFF)
+                row["detail"].config(text="")
+            self.status.config(text="；".join(r.get("warnings") or ["没测出来"]))
             return
 
-        d = c["dist_m"]
-        brg = c["bearing"]
-        marks = sorted(int(m) for m in (self.cfg.get("marks") or []))
-        mark, off = self.nearest_mark(d, marks)
-        if mark is not None and marks and not (marks[0] <= d <= marks[-1]):
-            mark, off = None, 0
-        in_range = True
-        note = ""
-        if d > self.cfg["max_r"]:
-            in_range = False
-            note = "超出射程"
-        elif d < self.cfg["min_r"]:
-            in_range = False
-            note = "低于最小射程"
-
-        self.num.config(text="%d" % round(d), fg=OK if in_range else BAD)
-        sub = "刻度 %s　方位 %03d°" % (mark if mark is not None else "—", round(brg) % 360)
-        if mark is not None:
-            if abs(off) < 0.5:
-                sub += "　精确"
+        found = 0
+        for no, name, color in SLOT_DEFS:
+            row = self.rows[no]
+            p = slots.get(str(no))
+            if not p:
+                row["dist"].config(text="—", fg=OFF)
+                row["dot"].config(fg=OFF)
+                row["detail"].config(text="", fg=DIM)
+                continue
+            found += 1
+            d = p["dist_m"]
+            mark, off = self.nearest_mark(d, marks)
+            if mark is not None and marks and not (marks[0] <= d <= marks[-1]):
+                mark, off = None, 0
+            in_range = self.cfg["min_r"] <= d <= self.cfg["max_r"]
+            row["dot"].config(fg=color)
+            row["dist"].config(text="%d" % round(d), fg=FG if in_range else BAD)
+            bits = []
+            if mark is None:
+                bits.append("刻度—")
+            elif abs(off) < 0.5:
+                bits.append("刻度%d 精确" % mark)
             else:
-                sub += "　%s %dm" % ("偏远" if off > 0 else "偏近", int(round(abs(off))))
-        if note:
-            sub += "　· " + note
-        self.sub.config(text=sub)
-        bits = []
+                bits.append("刻度%d %s%d" % (mark, "偏远" if off > 0 else "偏近",
+                                             int(round(abs(off)))))
+            bits.append("方位%03d°" % (round(p["bearing"]) % 360))
+            if not in_range:
+                bits.append("超程")
+            row["detail"].config(text=" · ".join(bits),
+                                 fg=DIM if in_range else BAD)
+
+        msg = []
         if r.get("spacing"):
-            bits.append("一格 %.0fpx" % r["spacing"])
-        if r.get("cells"):
-            bits.append("视野 %.0f m" % ((r["box"][2] - r["box"][0]) / r["px_per_m"]))
-        if len(r.get("pins") or []) > 1:
-            bits.append("%d 个标记" % len(r["pins"]))
-        if mark is None and marks:
-            bits.append("刻度表只到 %.0fm，缺 %.0f–%.0f 的刻度" % (marks[-1], marks[-1] + 1, self.cfg["max_r"]))
-        msg = " · ".join(bits)
-        if r.get("warnings"):
-            msg += "  ⚠ " + "；".join(r["warnings"])
-        self.status.config(text=msg)
+            msg.append("一格 %.0fpx" % r["spacing"])
+        if r.get("view_m"):
+            msg.append("视野 %.0f m" % r["view_m"])
+        msg.append("%d/4 个标记" % found)
+        text = " · ".join(msg)
+        if not found:
+            text = "没找到标记（右键地图打点，1黄2橙3蓝4绿）" + (
+                "　⚠ " + "；".join(r["warnings"]) if r.get("warnings") else "")
+        elif r.get("warnings"):
+            text += "　⚠ " + "；".join(r["warnings"])
+        self.status.config(text=text)
 
     def nearest_mark(self, d, marks):
         """返回 (最接近的刻度, 偏差=刻度-真距)。刻度表为空返回 (None, 0)"""
@@ -255,8 +293,10 @@ class App:
         return best, best - d
 
     def show_error(self, msg):
-        self.num.config(text="—", fg=BAD)
-        self.sub.config(text="出错了")
+        for no, name, color in SLOT_DEFS:
+            self.rows[no]["dist"].config(text="—", fg=OFF)
+            self.rows[no]["dot"].config(fg=OFF)
+            self.rows[no]["detail"].config(text="")
         self.status.config(text=msg[:180])
 
     # ------------------------------------------------------------ 监视
@@ -570,8 +610,10 @@ def main():
                 app.root.update()
                 app.pump()
                 time.sleep(0.05)
-            print("num   =", app.num.cget("text"))
-            print("sub   =", app.sub.cget("text"))
+            for no, name, color in SLOT_DEFS:
+                print("%d号%s = %s m   %s" % (no, name,
+                                              app.rows[no]["dist"].cget("text"),
+                                              app.rows[no]["detail"].cget("text")))
             print("stat  =", app.status.cget("text"))
             app.stop = True
             app.root.destroy()

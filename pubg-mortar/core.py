@@ -158,6 +158,65 @@ def vivid_mask(rgb, box):
     return keep
 
 
+# 队伍标记颜色：1 号黄、2 号橙、3 号蓝、4 号绿
+SLOTS = (
+    (1, "黄", 54.0),
+    (2, "橙", 32.0),
+    (3, "蓝", 210.0),
+    (4, "绿", 128.0),
+)
+SLOT_TOL = 45.0          # 色相偏离超过这个度数就不算这四个队标色
+
+
+def hue_of(r, g, b):
+    """返回 0-360 的色相；灰色返回 None"""
+    mx = max(r, g, b)
+    mn = min(r, g, b)
+    d = mx - mn
+    if d <= 1e-6:
+        return None
+    if mx == r:
+        h = ((g - b) / d) % 6.0
+    elif mx == g:
+        h = (b - r) / d + 2.0
+    else:
+        h = (r - g) / d + 4.0
+    return (h * 60.0) % 360.0
+
+
+def blob_hue(rgb, comp):
+    """连通域内的中位色相（抗 JPEG 噪点）"""
+    hs = []
+    step = max(1, len(comp) // 600)
+    for i in range(0, len(comp), step):
+        y, x = comp[i]
+        c = rgb[y, x]
+        if max(c) - min(c) < 60:
+            continue
+        h = hue_of(float(c[0]), float(c[1]), float(c[2]))
+        if h is None:
+            continue
+        hs.append(h - 360.0 if h > 330.0 else h)     # 红色回绕
+    if not hs:
+        return None
+    hs.sort()
+    return (hs[len(hs) // 2] + 360.0) % 360.0
+
+
+def slot_of(h):
+    """把色相归到队伍编号，返回 (编号, 中文色名) 或 (None, None)"""
+    if h is None:
+        return None, None
+    best, bestd = None, 1e9
+    for no, name, center in SLOTS:
+        d = abs(((h - center + 180.0) % 360.0) - 180.0)
+        if d < bestd:
+            best, bestd = (no, name), d
+    if bestd > SLOT_TOL:
+        return None, None
+    return best
+
+
 def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
     img = Image.open(path).convert("RGB")
     rgb = np.asarray(img).astype(np.float32)
@@ -212,12 +271,16 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
             continue
         tip_y = b["y1"]
         tip_x = float(np.mean([p[1] for p in b["comp"] if p[0] == tip_y]))
+        hue = blob_hue(rgb, b["comp"])
+        no, cname = slot_of(hue)
         pins.append({
             "area": b["area"], "w": w, "h": h,
             "cx": round(b["cx"], 1), "cy": round(b["cy"], 1),
             "tip": [round(tip_x, 1), float(tip_y)],
             "head": [round(b["cx"], 1), round(b["y0"] + h * 0.30, 1)],
             "d_center": round(math.hypot(b["cx"] - cx, b["cy"] - cy), 1),
+            "hue": None if hue is None else round(hue, 1),
+            "slot": no, "color": cname,
         })
 
     for p in pins:
@@ -230,13 +293,24 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
     pins.sort(key=lambda p: p["d_center"])
     res["pins"] = pins
 
+    # 按 1/2/3/4 号颜色归类，同色多个取最近的一个
+    slots = {}
+    for p in pins:
+        if p["slot"] is None:
+            continue
+        cur = slots.get(p["slot"])
+        if cur is None or p["d_center"] < cur["d_center"]:
+            slots[p["slot"]] = p
+    res["slots"] = {str(k): v for k, v in slots.items()}
+
     if not pins:
         res["warnings"].append("小地图里没有标记 pin（目标可能在范围外，或还没标点）")
         return res
 
     res["chosen"] = pins[0]
-    if len(pins) > 1:
-        res["warnings"].append("检测到 %d 个标记，取最近的一个" % len(pins))
+    others = [p for p in pins if p["slot"] is None]
+    if others:
+        res["warnings"].append("有 %d 个标记不是 1–4 号队色" % len(others))
     if pins[0]["d_center"] > (R - L) * 0.44:
         res["warnings"].append("标记贴近小地图边缘，可能被裁切；按 N 缩小地图再截图更准")
 
