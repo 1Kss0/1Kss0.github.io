@@ -134,14 +134,8 @@ class App:
             pass
         self.root.resizable(False, False)
 
-        sw = self.root.winfo_screenwidth()
-        sh = self.root.winfo_screenheight()
-        pos = self.cfg.get("pos")
-        if pos:
-            x, y = pos
-        else:
-            x, y = 24, sh - 250
-        self.root.geometry("342x272+%d+%d" % (x, y))
+        self.sw = self.root.winfo_screenwidth()
+        self.sh = self.root.winfo_screenheight()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
         head = tk.Frame(self.root, bg=BG)
@@ -168,7 +162,7 @@ class App:
                            font=("Microsoft YaHei UI", 9), width=5, anchor="w")
             cap.grid(row=i, column=1, sticky="w")
             dist = tk.Label(body, text="—", bg=BG, fg=OFF, width=4, anchor="e",
-                            font=("Segoe UI Semibold", 21))
+                            font=("Segoe UI Semibold", 22))
             dist.grid(row=i, column=2, sticky="e")
             unit = tk.Label(body, text="m", bg=BG, fg=DIM,
                             font=("Microsoft YaHei UI", 8))
@@ -192,7 +186,30 @@ class App:
 
         self.drag = None
 
+        self.fit_window()
         self.root.after(100, self.pump)
+
+    def fit_window(self, grow_only=False):
+        """按实际字体与 DPI 把窗口撑到能完整放下四行，不写死尺寸"""
+        self.root.update_idletasks()
+        w = max(360, self.root.winfo_reqwidth() + 8)
+        if grow_only and getattr(self, "_w", 0):
+            w = max(w, self._w)
+        self.status.config(wraplength=max(180, w - 30))
+        self.root.update_idletasks()
+        h = max(250, self.root.winfo_reqheight() + 10)
+        if grow_only and getattr(self, "_h", 0):
+            h = max(h, self._h)
+        self._w, self._h = w, h
+
+        pos = self.cfg.get("pos")
+        if pos:
+            x, y = int(pos[0]), int(pos[1])
+        else:
+            x, y = 24, self.sh - h - 90
+        x = max(0, min(x, self.sw - w))
+        y = max(0, min(y, self.sh - h - 48))     # 别让任务栏挡住第四行
+        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
 
     def start_drag(self, e):
         self.drag = (e.x_root, e.y_root, self.root.winfo_x(), self.root.winfo_y())
@@ -275,6 +292,7 @@ class App:
         elif r.get("warnings"):
             text += "　⚠ " + "；".join(r["warnings"])
         self.status.config(text=text)
+        self.fit_window(grow_only=True)
 
     def nearest_mark(self, d, marks):
         """返回 (最接近的刻度, 偏差=刻度-真距)。刻度表为空返回 (None, 0)"""
@@ -298,6 +316,7 @@ class App:
             self.rows[no]["dot"].config(fg=OFF)
             self.rows[no]["detail"].config(text="")
         self.status.config(text=msg[:180])
+        self.fit_window(grow_only=True)
 
     # ------------------------------------------------------------ 监视
     def start_watcher(self):
