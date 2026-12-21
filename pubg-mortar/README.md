@@ -89,9 +89,3 @@
 - 识别日志在同目录 `debug.log`（超过 200 KB 自动清空）。
 - 单独测一张图：`python app.py --dump 图片路径`
 - 无窗口自检：`python app.py --selftest 图片路径`
-
----
-
-## 备选：手动网页版
-
-`index.html` —— 想自己用鼠标点图时用，双击浏览器打开即可。
