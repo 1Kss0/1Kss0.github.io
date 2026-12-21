@@ -1,0 +1,976 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PUBG 迫击炮测距 · 离线版</title>
+<style>
+  :root{
+    --bg:#0d1117; --panel:#151b23; --panel2:#1b232d; --line:#26303c;
+    --txt:#e6edf3; --dim:#8b98a5; --acc:#ffb02e; --ok:#3fb950; --bad:#f85149;
+    --blue:#58a6ff; --red:#ff6b6b;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font:13px/1.55 "Segoe UI",system-ui,"Microsoft YaHei",sans-serif;overflow:hidden;
+    -webkit-font-smoothing:antialiased}
+  #app{display:flex;height:100%}
+
+  /* ---------- 左侧面板 ---------- */
+  #panel{width:360px;flex:0 0 360px;background:var(--panel);border-right:1px solid var(--line);
+    overflow-y:auto;padding:14px 14px 40px;scrollbar-width:thin}
+  #panel::-webkit-scrollbar{width:8px}
+  #panel::-webkit-scrollbar-thumb{background:#2b3542;border-radius:4px}
+
+  .brand{display:flex;align-items:center;gap:10px;margin:2px 0 14px}
+  .logo{width:34px;height:34px;border-radius:9px;background:linear-gradient(145deg,#ffb02e,#e07b00);
+    display:grid;place-items:center;color:#221500;font-size:19px;font-weight:700;flex:0 0 auto}
+  .brand h1{font-size:15px;margin:0;letter-spacing:.3px}
+  .brand p{margin:0;font-size:11px;color:var(--dim)}
+
+  .card{background:var(--panel2);border:1px solid var(--line);border-radius:10px;
+    padding:11px 12px;margin-bottom:10px}
+  .card h2{font-size:12px;margin:0 0 8px;color:var(--dim);font-weight:600;letter-spacing:.6px;
+    text-transform:uppercase}
+  .row{display:flex;gap:7px;align-items:center;flex-wrap:wrap}
+  .hint{color:var(--dim);font-size:11.5px;margin:7px 0 0;line-height:1.5}
+  .hint b{color:var(--txt);font-weight:600}
+
+  .btn{background:#232d39;color:var(--txt);border:1px solid #31404f;border-radius:7px;
+    padding:7px 11px;font-size:12.5px;cursor:pointer;transition:.14s;font-family:inherit}
+  .btn:hover{background:#2c3947;border-color:#3d5064}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:#2b3f2f;border-color:#3f6b45;color:#b7f0c1}
+  .btn.primary:hover{background:#33503a}
+  .btn.on{background:#3a2d12;border-color:#8a6a1e;color:var(--acc);box-shadow:0 0 0 1px #8a6a1e inset}
+  .btn.ghost{background:transparent;border-color:#31404f;color:var(--dim)}
+  .btn.ghost:hover{color:var(--txt)}
+
+  .fld{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);white-space:nowrap}
+  .fld input,.fld select{background:#0f151c;border:1px solid #31404f;color:var(--txt);
+    border-radius:6px;padding:5px 7px;font-size:12.5px;font-family:inherit;width:76px}
+  .fld select{width:auto;min-width:130px}
+  .fld input:focus,.fld select:focus{outline:none;border-color:var(--acc)}
+
+  /* 大数字读数 */
+  .readout{display:flex;align-items:baseline;gap:7px;margin:10px 0 4px}
+  .readout .num{font:700 40px/1 ui-monospace,Consolas,monospace;letter-spacing:-1px;
+    color:#fff;font-variant-numeric:tabular-nums}
+  .readout .unit{font-size:12px;color:var(--dim)}
+  .readout .num.na{color:#4a5766}
+
+  .kv{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:12.5px;margin-top:8px}
+  .kv .k{color:var(--dim)}
+  .kv .v{text-align:right;font-variant-numeric:tabular-nums;font-family:ui-monospace,Consolas,monospace}
+  .v.ok{color:var(--ok)} .v.bad{color:var(--bad)} .v.warn{color:var(--acc)}
+
+  .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+  .chips button{flex:1 1 auto;background:#0f151c;border:1px solid #31404f;color:var(--dim);
+    border-radius:6px;padding:5px 4px;font-size:11.5px;cursor:pointer;font-family:inherit}
+  .chips button:hover{border-color:var(--acc);color:var(--acc)}
+
+  /* ---------- 右侧画布 ---------- */
+  #stage{position:relative;flex:1;min-width:0;background:#07090c;overflow:hidden}
+  canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+  canvas.grabbing{cursor:grabbing}
+
+  #modehint{position:absolute;top:14px;left:50%;transform:translateX(-50%);
+    background:rgba(13,17,23,.88);border:1px solid #2c3a48;color:#dbe6f0;
+    padding:7px 16px;border-radius:20px;font-size:12.5px;pointer-events:none;
+    backdrop-filter:blur(6px);opacity:0;transition:.18s;white-space:nowrap}
+  #modehint.show{opacity:1}
+
+  #status{position:absolute;left:14px;bottom:14px;color:#7d8b99;font-size:11.5px;
+    font-family:ui-monospace,Consolas,monospace;pointer-events:none;
+    text-shadow:0 1px 3px #000}
+
+  #empty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;
+    color:#5c6a78;pointer-events:none;padding:30px}
+  #empty .big{font-size:44px;opacity:.35;margin-bottom:12px}
+  #empty p{margin:3px 0;font-size:13.5px;line-height:1.7}
+  #empty kbd{background:#1b2530;border:1px solid #31404f;border-radius:4px;padding:1px 6px;
+    font-family:ui-monospace,monospace;font-size:11.5px;color:#9fb0c0}
+
+  #toast{position:absolute;bottom:40px;left:50%;transform:translate(-50%,8px);
+    background:#22303f;border:1px solid #3b4f63;color:#e6edf3;padding:8px 16px;
+    border-radius:8px;font-size:12.5px;opacity:0;pointer-events:none;transition:.2s;white-space:nowrap}
+  #toast.show{opacity:1;transform:translate(-50%,0)}
+
+  @media (max-width:820px){
+    #app{flex-direction:column}
+    #panel{width:100%;flex:0 0 auto;max-height:46%;border-right:none;border-bottom:1px solid var(--line)}
+    #stage{flex:1}
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <div class="brand">
+      <div class="logo">◎</div>
+      <div>
+        <h1>迫击炮测距</h1>
+        <p>离线运行 · 不读游戏进程 · 零封号风险</p>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>1 · 底图</h2>
+      <div class="row">
+        <button id="btnFile" class="btn primary">载入地图截图</button>
+        <button id="btnPaste" class="btn ghost">粘贴 Ctrl+V</button>
+      </div>
+      <p class="hint" id="imgInfo">未载入 · 也可以把图片直接拖到右侧</p>
+      <input type="file" id="file" accept="image/*" hidden>
+    </section>
+
+    <section class="card">
+      <h2>2 · 校准比例尺</h2>
+      <p class="hint">点两个<b>网格交点</b>，再填这两点的真实距离（相邻两格 = 1000 m）。</p>
+      <div class="row" style="margin-top:8px">
+        <button id="btnCal" class="btn">开始校准</button>
+        <button id="btnCalClear" class="btn ghost">清除</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="fld">实际距离 <input id="calM" type="number" value="1000" min="1" step="10"> m</label>
+      </div>
+      <p class="hint" id="calInfo">未校准</p>
+    </section>
+
+    <section class="card">
+      <h2>3 · 测距</h2>
+      <div class="row">
+        <button id="btnMe" class="btn">点「我」</button>
+        <button id="btnTgt" class="btn">点「目标」</button>
+        <button id="btnReset" class="btn ghost">清空点位</button>
+      </div>
+      <div class="readout">
+        <div class="num na" id="dist">—</div><div class="unit">m · 水平距离</div>
+      </div>
+      <div class="kv" id="kv"></div>
+      <div class="row" style="margin-top:9px">
+        <button id="btnCopy" class="btn ghost" style="flex:1">复制结果</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>4 · 高低差修正</h2>
+      <div class="row">
+        <label class="fld">目标高差 <input id="dh" type="number" step="1" value="0"> m</label>
+      </div>
+      <div class="chips" id="dhChips">
+        <button data-add="-30">−30</button>
+        <button data-add="-10">−10</button>
+        <button data-add="-3">−3</button>
+        <button data-add="0" id="dhZero">归零</button>
+        <button data-add="3">+3</button>
+        <button data-add="10">+10</button>
+        <button data-add="30">+30</button>
+      </div>
+      <div class="row" style="margin-top:9px">
+        <label class="fld">模型
+          <select id="model">
+            <option value="slant">斜距修正（推荐）</option>
+            <option value="none">不修正</option>
+            <option value="linear">经验系数 k</option>
+          </select>
+        </label>
+        <label class="fld" id="kWrap" style="display:none">k <input id="k" type="number" step="0.1" value="0.8"></label>
+      </div>
+      <p class="hint">正数 = 目标更高。游戏不提供海拔，高差要靠楼层层数/坡地目测，属经验补偿。</p>
+    </section>
+
+    <section class="card">
+      <h2>5 · 参数</h2>
+      <div class="row">
+        <label class="fld">最小 <input id="minR" type="number" step="10" value="100"> m</label>
+        <label class="fld">最大 <input id="maxR" type="number" step="10" value="400"> m</label>
+      </div>
+      <div class="row" style="margin-top:7px">
+        <label class="fld">档位步进 <input id="step" type="number" step="1" value="5"> m</label>
+        <label class="fld">网格 <input id="gridM" type="number" step="100" value="1000"> m</label>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label class="fld" style="cursor:pointer">
+          <input id="gridChk" type="checkbox" checked style="width:auto"> 显示网格辅助
+        </label>
+      </div>
+    </section>
+
+    <p class="hint" style="text-align:center;opacity:.7">
+      滚轮缩放 · 右键/空格拖拽平移 · Esc 退出当前操作
+    </p>
+  </aside>
+
+  <main id="stage">
+    <canvas id="cv"></canvas>
+    <div id="empty">
+      <div>
+        <div class="big">◎</div>
+        <p>把游戏地图截图 <b>拖到这里</b></p>
+        <p>或者点左边「载入地图截图」，或按 <kbd>Ctrl</kbd>+<kbd>V</kbd> 粘贴</p>
+        <p style="margin-top:14px;opacity:.75">进游戏按 <kbd>M</kbd> 开全图 → <kbd>F12</kbd> 截图（Steam 会自动存盘）</p>
+      </div>
+    </div>
+    <div id="modehint"></div>
+    <div id="status"></div>
+    <div id="toast"></div>
+  </main>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var canvas = $('#cv');
+  var ctx = canvas.getContext('2d');
+  var stage = $('#stage');
+
+  var DEFAULTS = {
+    cal: { a: null, b: null, meters: 1000 },
+    me: null, tgt: null,
+    dh: 0, dhModel: 'slant', k: 0.8,
+    cfg: { minR: 100, maxR: 400, step: 5, grid: true, gridM: 1000 },
+    view: null, imgName: ''
+  };
+
+  var S = JSON.parse(JSON.stringify(DEFAULTS));
+  var img = null;
+  var pxPerM = 0;
+  var mode = 'pan';
+  var drag = null;
+  var spaceDown = false;
+  var dpr = 1;
+  var mouse = null;
+
+  /* ============ 工具函数 ============ */
+  function d2(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
+  function clamp(v, lo, hi) { return Math.min(hi, Math.max(lo, v)); }
+  function fmtM(v) { return Math.round(v) + ' m'; }
+
+  function bearing(from, to) {
+    var dx = to.x - from.x, dy = to.y - from.y;      // 图像 y 向下
+    var deg = Math.atan2(dx, -dy) * 180 / Math.PI;    // 北 = 0
+    return (deg + 360) % 360;
+  }
+  var WINDS = ['北', '东北', '东', '东南', '南', '西南', '西', '西北'];
+  function windName(deg) { return WINDS[Math.round(deg / 45) % 8]; }
+
+  function roundRect(x, y, w, h, r) {
+    if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); return; }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.arcTo(x + w, y, x + w, y + h, r);
+    ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r);
+    ctx.arcTo(x, y, x + w, y, r);
+    ctx.closePath();
+  }
+
+  var toastTimer = null;
+  function toast(msg, ms) {
+    var el = $('#toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove('show'); }, ms || 2000);
+  }
+
+  /* ============ 缩放/坐标 ============ */
+  function toImg(sx, sy) {
+    var v = S.view;
+    return { x: (sx - v.ox) / v.scale, y: (sy - v.oy) / v.scale };
+  }
+  function toScreen(p) {
+    var v = S.view;
+    return { x: v.ox + p.x * v.scale, y: v.oy + p.y * v.scale };
+  }
+
+  function fitView() {
+    if (!img) return;
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    if (!w || !h) return;
+    var s = Math.min(w / img.naturalWidth, h / img.naturalHeight) * 0.96;
+    S.view = {
+      scale: s,
+      ox: (w - img.naturalWidth * s) / 2,
+      oy: (h - img.naturalHeight * s) / 2
+    };
+  }
+
+  function zoomAt(sx, sy, factor) {
+    if (!S.view) return;
+    var v = S.view;
+    var ns = clamp(v.scale * factor, 0.02, 12);
+    if (ns === v.scale) return;
+    var k = ns / v.scale;
+    v.ox = sx - (sx - v.ox) * k;
+    v.oy = sy - (sy - v.oy) * k;
+    v.scale = ns;
+    draw();
+  }
+
+  /* ============ 计算 ============ */
+  function recompute() {
+    pxPerM = 0;
+    if (S.cal.a && S.cal.b) {
+      var m = Number(S.cal.meters);
+      if (m > 0) {
+        var px = d2(S.cal.a, S.cal.b);
+        if (px > 1) pxPerM = px / m;
+      }
+    }
+  }
+
+  function horizontal() {
+    if (!S.me || !S.tgt || !pxPerM) return null;
+    return d2(S.me, S.tgt) / pxPerM;
+  }
+
+  function corrected(D) {
+    if (D == null) return null;
+    var dh = Number(S.dh) || 0;
+    if (S.dhModel === 'none') return D;
+    if (S.dhModel === 'linear') return D + (Number(S.k) || 0) * dh;
+    return Math.hypot(D, dh);
+  }
+
+  function snapped(R) {
+    if (R == null) return null;
+    var st = Math.max(1, Number(S.cfg.step) || 5);
+    return Math.round(R / st) * st;
+  }
+
+  function rangeState(R) {
+    var lo = Number(S.cfg.minR) || 0, hi = Number(S.cfg.maxR) || Infinity;
+    if (R == null) return { cls: '', text: '—' };
+    if (R > hi) return { cls: 'bad', text: '超出最大射程 · 打不到' };
+    if (R < lo) return { cls: 'bad', text: '小于最小射程 · 打不到' };
+    return { cls: 'ok', text: '在射程内' };
+  }
+
+  /* ============ 绘制 ============ */
+  function draw() {
+    var w = canvas.clientWidth, h = canvas.clientHeight;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#07090c';
+    ctx.fillRect(0, 0, w, h);
+    if (!img || !S.view) return;
+
+    var v = S.view;
+    ctx.imageSmoothingEnabled = v.scale < 1.5;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, v.ox, v.oy, img.naturalWidth * v.scale, img.naturalHeight * v.scale);
+
+    if (pxPerM > 0 && S.cfg.grid) drawGrid(w, h);
+    if (S.cal.a && S.cal.b) drawCalLine();
+    if (S.me && S.tgt && pxPerM > 0) drawMeasureLine();
+    if (S.me) drawMe();
+    if (S.tgt) drawTgt();
+    if (S.cal.a) drawCalDot(S.cal.a, 'A');
+    if (S.cal.b) drawCalDot(S.cal.b, 'B');
+    if (pxPerM > 0) drawScaleBar(w, h);
+  }
+
+  function drawGrid(w, h) {
+    var v = S.view;
+    var p = pxPerM * S.cfg.gridM * v.scale;
+    if (p < 7) return;
+    var x0 = v.ox + S.cal.a.x * v.scale;
+    var y0 = v.oy + S.cal.a.y * v.scale;
+    var sx = ((x0 % p) + p) % p;
+    var sy = ((y0 % p) + p) % p;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(126,231,135,.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (var x = sx; x < w; x += p) { ctx.moveTo(x + .5, 0); ctx.lineTo(x + .5, h); }
+    for (var y = sy; y < h; y += p) { ctx.moveTo(0, y + .5); ctx.lineTo(w, y + .5); }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function pill(text, x, y, bg, fg) {
+    ctx.save();
+    ctx.font = '600 13px ui-monospace, Consolas, monospace';
+    var tw = ctx.measureText(text).width;
+    var pw = tw + 16, ph = 23;
+    ctx.fillStyle = bg;
+    roundRect(x - pw / 2, y - ph / 2, pw, ph, 6);
+    ctx.fill();
+    ctx.fillStyle = fg;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x, y + .5);
+    ctx.restore();
+  }
+
+  function drawCalLine() {
+    var a = toScreen(S.cal.a), b = toScreen(S.cal.b);
+    ctx.save();
+    ctx.setLineDash([7, 5]);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,176,46,.9)';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+    pill(fmtM(Number(S.cal.meters) || 0) + ' 校准', (a.x + b.x) / 2, (a.y + b.y) / 2 - 22,
+      'rgba(255,176,46,.92)', '#231803');
+  }
+
+  function drawMeasureLine() {
+    var a = toScreen(S.me), b = toScreen(S.tgt);
+    var D = horizontal();
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.75)';
+    ctx.shadowBlur = 4;
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,.92)';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+    ctx.restore();
+
+    var mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    var R = snapped(corrected(D));
+    var txt = D == null ? '—' : fmtM(D);
+    pill(txt, mx, my - 20, 'rgba(13,17,23,.92)', '#fff');
+    if (R != null && Number(S.dh) !== 0) {
+      pill('档位 ' + fmtM(R), mx, my + 8, 'rgba(88,166,255,.16)', '#9ecbff');
+    }
+  }
+
+  function drawMe() {
+    var p = toScreen(S.me);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.8)';
+    ctx.shadowBlur = 6;
+    ctx.fillStyle = '#58a6ff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = '700 12px "Segoe UI", sans-serif';
+    ctx.fillStyle = '#cfe6ff';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('我', p.x + 12, p.y - 1);
+    ctx.restore();
+  }
+
+  function drawTgt() {
+    var p = toScreen(S.tgt);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,.8)';
+    ctx.shadowBlur = 6;
+    ctx.strokeStyle = '#ff6b6b';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 10, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(p.x - 15, p.y); ctx.lineTo(p.x - 4, p.y);
+    ctx.moveTo(p.x + 4, p.y); ctx.lineTo(p.x + 15, p.y);
+    ctx.moveTo(p.x, p.y - 15); ctx.lineTo(p.x, p.y - 4);
+    ctx.moveTo(p.x, p.y + 4); ctx.lineTo(p.x, p.y + 15);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ff6b6b';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '700 12px "Segoe UI", sans-serif';
+    ctx.fillStyle = '#ffc9c9';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('目标', p.x + 17, p.y - 1);
+    ctx.restore();
+  }
+
+  function drawCalDot(p0, tag) {
+    var p = toScreen(p0);
+    ctx.save();
+    ctx.strokeStyle = '#ffb02e';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,176,46,.25)';
+    ctx.fill();
+    ctx.font = '700 11px ui-monospace, monospace';
+    ctx.fillStyle = '#ffd08a';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(tag, p.x + 9, p.y - 5);
+    ctx.restore();
+  }
+
+  function drawScaleBar(w, h) {
+    var v = S.view;
+    var cands = [50, 100, 200, 500, 1000, 2000, 5000];
+    var m = cands[0];
+    for (var i = 0; i < cands.length; i++) {
+      if (pxPerM * cands[i] * v.scale <= 240) m = cands[i];
+    }
+    var L = pxPerM * m * v.scale;
+    var x = 16, y = h - 24;
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,.8)';
+    ctx.beginPath();
+    ctx.moveTo(x, y - 7); ctx.lineTo(x, y);
+    ctx.lineTo(x + L, y); ctx.lineTo(x + L, y - 7);
+    ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '600 12px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(m >= 1000 ? (m / 1000) + ' km' : m + ' m', x, y - 9);
+    ctx.restore();
+  }
+
+  /* ============ UI 同步 ============ */
+  function val(id) { return $('#' + id).value; }
+  function num(id) { var v = parseFloat(val(id)); return isNaN(v) ? 0 : v; }
+  function setVal(id, v) {
+    var el = $('#' + id);
+    if (!el) return;
+    if (document.activeElement === el) return;   // 别打断正在输入
+    if (String(el.value) !== String(v)) el.value = v;
+  }
+
+  function updateUI() {
+    recompute();
+
+    $('#imgInfo').textContent = img
+      ? S.imgName + ' · ' + img.naturalWidth + '×' + img.naturalHeight + ' px'
+      : '未载入 · 也可以把图片直接拖到右侧';
+
+    $('#calInfo').textContent = pxPerM
+      ? '已校准：1 px ≈ ' + (1 / pxPerM).toFixed(2) + ' m　（' + pxPerM.toFixed(2) + ' px/m）'
+      : '未校准';
+
+    var D = horizontal();
+    var R = corrected(D);
+    var RS = snapped(R);
+    var distEl = $('#dist');
+    if (D == null) {
+      distEl.textContent = '—';
+      distEl.classList.add('na');
+    } else {
+      distEl.textContent = Math.round(D);
+      distEl.classList.remove('na');
+    }
+
+    var kv = $('#kv');
+    var rows = [];
+    if (D != null) {
+      var brg = bearing(S.me, S.tgt);
+      rows.push(['建议档位', fmtM(RS), 'warn']);
+      rows.push(['方位角', String(Math.round(brg)).padStart(3, '0') + '° · ' + windName(brg), '']);
+      var st = rangeState(RS);
+      rows.push(['射程状态', st.text, st.cls]);
+      if (S.dhModel !== 'none' && Number(S.dh) !== 0) {
+        rows.push(['高低差', (Number(S.dh) > 0 ? '+' : '') + Number(S.dh) + ' m', '']);
+        rows.push(['修正后', (R - D >= 0 ? '+' : '') + (R - D).toFixed(1) + ' m', '']);
+      }
+    } else {
+      rows.push(['建议档位', '—', '']);
+      rows.push(['方位角', '—', '']);
+      rows.push(['射程状态', '—', '']);
+    }
+    kv.innerHTML = rows.map(function (r) {
+      return '<div class="k">' + r[0] + '</div><div class="v ' + r[2] + '">' + r[1] + '</div>';
+    }).join('');
+
+    $('#kWrap').style.display = S.dhModel === 'linear' ? 'flex' : 'none';
+    setVal('calM', S.cal.meters);
+    setVal('dh', S.dh);
+    setVal('minR', S.cfg.minR);
+    setVal('maxR', S.cfg.maxR);
+    setVal('step', S.cfg.step);
+    setVal('gridM', S.cfg.gridM);
+    setVal('k', S.k);
+    $('#gridChk').checked = !!S.cfg.grid;
+    $('#model').value = S.dhModel;
+
+    $('#btnMe').classList.toggle('on', mode === 'me');
+    $('#btnTgt').classList.toggle('on', mode === 'tgt');
+    $('#btnCal').classList.toggle('on', mode === 'cal1' || mode === 'cal2');
+
+    $('#status').textContent = buildStatus();
+    $('#empty').style.display = img ? 'none' : 'grid';
+
+    draw();
+  }
+
+  function buildStatus() {
+    var parts = [];
+    if (S.view) parts.push('缩放 ' + Math.round(S.view.scale * 100) + '%');
+    if (mouse && S.view && img) {
+      var p = toImg(mouse.x, mouse.y);
+      if (pxPerM && S.me) {
+        parts.push('光标距我 ' + Math.round(d2(S.me, p) / pxPerM) + ' m');
+      }
+      parts.push('x ' + Math.round(p.x) + ' y ' + Math.round(p.y));
+    }
+    return parts.join('　·　');
+  }
+
+  /* ============ 模式 ============ */
+  function setMode(m, msg) {
+    mode = m;
+    var hint = $('#modehint');
+    var map = {
+      cal1: '点击第 1 个网格交点',
+      cal2: '点击第 2 个网格交点',
+      me: '点击你所在的位置',
+      tgt: '点击目标位置',
+      pan: ''
+    };
+    if (map[m]) {
+      hint.textContent = map[m];
+      hint.classList.add('show');
+    } else {
+      hint.classList.remove('show');
+    }
+    if (msg) toast(msg);
+    $('#btnMe').classList.toggle('on', m === 'me');
+    $('#btnTgt').classList.toggle('on', m === 'tgt');
+    $('#btnCal').classList.toggle('on', m === 'cal1' || m === 'cal2');
+  }
+
+  function handleClick(sx, sy) {
+    if (!img || !S.view) { toast('先载入一张地图截图'); return; }
+    var p = toImg(sx, sy);
+
+    if (mode === 'cal1') {
+      S.cal.a = p;
+      setMode('cal2');
+      updateUI(); save();
+      return;
+    }
+    if (mode === 'cal2') {
+      S.cal.b = p;
+      if (d2(S.cal.a, p) < 3) { toast('两点太近了，重新点第 2 个交点'); setMode('cal2'); return; }
+      setMode('me', '比例尺已更新 · 现在点你的位置');
+      updateUI(); save();
+      return;
+    }
+    if (mode === 'me') {
+      S.me = p;
+      setMode('tgt', '再点一下目标位置');
+      updateUI(); save();
+      return;
+    }
+    if (mode === 'tgt') {
+      S.tgt = p;
+      setMode('pan', '完成 · 结果已更新');
+      updateUI(); save();
+      return;
+    }
+  }
+
+  /* ============ 交互 ============ */
+  function resize() {
+    dpr = clamp(window.devicePixelRatio || 1, 1, 2.5);
+    var r = canvas.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(r.width * dpr));
+    canvas.height = Math.max(1, Math.round(r.height * dpr));
+    draw();
+  }
+
+  canvas.addEventListener('pointerdown', function (e) {
+    if (!img || !S.view) return;
+    canvas.setPointerCapture(e.pointerId);
+    var pan = (e.button === 1 || e.button === 2 || spaceDown || mode === 'pan');
+    drag = {
+      x: e.clientX, y: e.clientY,
+      ox: S.view.ox, oy: S.view.oy,
+      pan: pan, moved: false, button: e.button
+    };
+    if (pan) canvas.classList.add('grabbing');
+  });
+
+  canvas.addEventListener('pointermove', function (e) {
+    var r = canvas.getBoundingClientRect();
+    mouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+
+    if (drag) {
+      var dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      if (drag.pan) {
+        S.view.ox = drag.ox + dx;
+        S.view.oy = drag.oy + dy;
+        draw();
+      }
+    }
+    $('#status').textContent = buildStatus();
+  });
+
+  canvas.addEventListener('pointerup', function (e) {
+    var d = drag;
+    drag = null;
+    canvas.classList.remove('grabbing');
+    if (!d) return;
+    if (d.pan || d.moved || d.button !== 0) { save(); return; }
+    var r = canvas.getBoundingClientRect();
+    handleClick(e.clientX - r.left, e.clientY - r.top);
+  });
+
+  canvas.addEventListener('pointercancel', function () {
+    drag = null;
+    canvas.classList.remove('grabbing');
+  });
+
+  canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+  canvas.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    if (!img || !S.view) return;
+    var r = canvas.getBoundingClientRect();
+    var f = Math.exp(-e.deltaY * 0.0016);
+    zoomAt(e.clientX - r.left, e.clientY - r.top, f);
+    $('#status').textContent = buildStatus();
+    save();
+  }, { passive: false });
+
+  /* 键盘 */
+  window.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA')) return;
+    if (e.code === 'Space') { spaceDown = true; e.preventDefault(); return; }
+    if (e.key === 'Escape') { setMode('pan'); return; }
+    if (e.key === '1') { setMode('me'); return; }
+    if (e.key === '2') { setMode('tgt'); return; }
+    if (e.key === '3') { setMode('cal1', '点两个网格交点校准比例尺'); return; }
+    if (e.key === 'Delete' || e.key === 'Backspace') { clearPoints(); }
+  });
+  window.addEventListener('keyup', function (e) {
+    if (e.code === 'Space') spaceDown = false;
+  });
+
+  /* ============ 图片载入 ============ */
+  function loadBlob(blob, name) {
+    if (!blob) return;
+    var url = URL.createObjectURL(blob);
+    var im = new Image();
+    im.onload = function () {
+      img = im;
+      S.imgName = name || '地图截图';
+      S.view = null;
+      fitView();
+      if (!S.view) fitView();
+      $('#empty').style.display = 'none';
+      updateUI();
+      save();
+      idbPut(blob, S.imgName);
+      toast('已载入 · ' + im.naturalWidth + '×' + im.naturalHeight);
+    };
+    im.onerror = function () { toast('图片读取失败'); };
+    im.src = url;
+  }
+
+  function pickFile(f) {
+    if (!f) return;
+    if (!/^image\//.test(f.type)) { toast('不是图片文件'); return; }
+    loadBlob(f, f.name);
+  }
+
+  $('#btnFile').addEventListener('click', function () { $('#file').click(); });
+  $('#file').addEventListener('change', function (e) {
+    if (e.target.files && e.target.files[0]) pickFile(e.target.files[0]);
+    e.target.value = '';
+  });
+
+  $('#btnPaste').addEventListener('click', function () {
+    toast('直接按 Ctrl+V 粘贴截图即可');
+  });
+
+  document.addEventListener('paste', function (e) {
+    var items = (e.clipboardData && e.clipboardData.items) || [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].type && items[i].type.indexOf('image') === 0) {
+        var f = items[i].getAsFile();
+        if (f) { e.preventDefault(); loadBlob(f, '粘贴截图'); return; }
+      }
+    }
+  });
+
+  stage.addEventListener('dragover', function (e) { e.preventDefault(); });
+  stage.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) pickFile(f);
+  });
+
+  /* ============ 按钮 ============ */
+  $('#btnCal').addEventListener('click', function () {
+    if (!img) { toast('先载入地图截图'); return; }
+    S.cal.a = S.cal.b = null;
+    setMode('cal1', '点第 1 个网格交点（建议两个点尽量拉远）');
+    updateUI(); save();
+  });
+  $('#btnCalClear').addEventListener('click', function () {
+    S.cal.a = S.cal.b = null;
+    setMode('pan');
+    updateUI(); save();
+  });
+
+  $('#btnMe').addEventListener('click', function () {
+    if (pxPerM <= 0) { toast('先校准比例尺'); return; }
+    setMode('me');
+  });
+  $('#btnTgt').addEventListener('click', function () {
+    if (pxPerM <= 0) { toast('先校准比例尺'); return; }
+    if (!S.me) { toast('先点「我」的位置'); return; }
+    setMode('tgt');
+  });
+
+  function clearPoints() {
+    S.me = S.tgt = null;
+    setMode('pan');
+    updateUI(); save();
+  }
+  $('#btnReset').addEventListener('click', clearPoints);
+
+  $('#btnCopy').addEventListener('click', function () {
+    var D = horizontal();
+    if (D == null) { toast('还没有测量结果'); return; }
+    var R = snapped(corrected(D));
+    var brg = Math.round(bearing(S.me, S.tgt));
+    var txt = '距离 ' + Math.round(D) + ' m ／ 档位 ' + Math.round(R) + ' m ／ 方位 ' +
+      String(brg).padStart(3, '0') + '° ' + windName(brg);
+    if (Number(S.dh) !== 0) txt += ' ／ 高差 ' + (Number(S.dh) > 0 ? '+' : '') + Number(S.dh) + ' m';
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(function () { toast('已复制：' + txt); },
+        function () { toast(txt); });
+    } else {
+      toast(txt);
+    }
+  });
+
+  /* 高低差 chips */
+  $('#dhChips').addEventListener('click', function (e) {
+    var b = e.target.closest('button');
+    if (!b) return;
+    var add = parseFloat(b.getAttribute('data-add'));
+    if (isNaN(add)) return;
+    S.dh = (Number(S.dh) || 0) + add;
+    if (add === 0) S.dh = 0;
+    updateUI(); save();
+  });
+
+  /* 输入绑定 */
+  function bindNum(id, apply) {
+    $('#' + id).addEventListener('input', function () {
+      apply(parseFloat(this.value));
+      updateUI(); save();
+    });
+  }
+  bindNum('calM', function (v) { if (!isNaN(v) && v > 0) S.cal.meters = v; });
+  bindNum('dh', function (v) { S.dh = isNaN(v) ? 0 : v; });
+  bindNum('minR', function (v) { if (!isNaN(v)) S.cfg.minR = v; });
+  bindNum('maxR', function (v) { if (!isNaN(v)) S.cfg.maxR = v; });
+  bindNum('step', function (v) { if (!isNaN(v) && v >= 1) S.cfg.step = v; });
+  bindNum('gridM', function (v) { if (!isNaN(v) && v > 0) S.cfg.gridM = v; });
+  bindNum('k', function (v) { if (!isNaN(v)) S.k = v; });
+
+  $('#model').addEventListener('change', function () {
+    S.dhModel = this.value;
+    updateUI(); save();
+  });
+  $('#gridChk').addEventListener('change', function () {
+    S.cfg.grid = this.checked;
+    updateUI(); save();
+  });
+
+  /* ============ 持久化 ============ */
+  var LS_KEY = 'pubg-mortar-v1';
+
+  function save() {
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({
+        cal: S.cal, me: S.me, tgt: S.tgt,
+        dh: S.dh, dhModel: S.dhModel, k: S.k,
+        cfg: S.cfg, view: S.view, imgName: S.imgName
+      }));
+    } catch (e) { /* 无痕模式等 */ }
+  }
+
+  function loadState() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (!raw) return;
+      var o = JSON.parse(raw);
+      if (o.cal) S.cal = Object.assign({ a: null, b: null, meters: 1000 }, o.cal);
+      if (o.cfg) S.cfg = Object.assign({}, DEFAULTS.cfg, o.cfg);
+      ['me', 'tgt'].forEach(function (k) { if (o[k]) S[k] = o[k]; });
+      if (typeof o.dh === 'number') S.dh = o.dh;
+      if (o.dhModel) S.dhModel = o.dhModel;
+      if (typeof o.k === 'number') S.k = o.k;
+      if (o.view) S.view = o.view;
+      if (o.imgName) S.imgName = o.imgName;
+    } catch (e) { /* ignore */ }
+  }
+
+  /* IndexedDB 存底图 */
+  function idbOpen() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open('pubg-mortar', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+      r.onsuccess = function () { res(r.result); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function idbPut(blob, name) {
+    idbOpen().then(function (db) {
+      var tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put({ blob: blob, name: name }, 'img');
+    }).catch(function () { /* ignore */ });
+  }
+  function idbGet() {
+    return idbOpen().then(function (db) {
+      return new Promise(function (res, rej) {
+        var tx = db.transaction('kv', 'readonly');
+        var rq = tx.objectStore('kv').get('img');
+        rq.onsuccess = function () { res(rq.result || null); };
+        rq.onerror = function () { rej(rq.error); };
+      });
+    }).catch(function () { return null; });
+  }
+
+  /* ============ 启动 ============ */
+  function boot() {
+    loadState();
+    resize();
+    new ResizeObserver(function () { resize(); }).observe(stage);
+    updateUI();
+
+    idbGet().then(function (rec) {
+      if (rec && rec.blob) {
+        var url = URL.createObjectURL(rec.blob);
+        var im = new Image();
+        im.onload = function () {
+          img = im;
+          if (rec.name) S.imgName = rec.name;
+          if (!S.view) fitView();
+          updateUI();
+        };
+        im.src = url;
+      }
+    });
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
