@@ -101,7 +101,6 @@ class GlobalHotkey:
             self.error = "热键 %s 注册失败（可能被其他程序占用）" % self.name
             return
         self.ok = True
-        self.q.put(("hotkey-state", {"ok": True, "name": self.name}))
         msg = wintypes.MSG()
         try:
             while True:
@@ -219,7 +218,7 @@ class App:
 
         body = tk.Frame(self.root, bg=BG)
         body.pack(fill="x", padx=12, pady=(2, 0))
-        body.grid_columnconfigure(2, minsize=92)
+        body.grid_columnconfigure(2, minsize=76)
 
         self.rows = {}
         for i, (no, name, color) in enumerate(SLOT_DEFS):
@@ -235,11 +234,8 @@ class App:
             unit = tk.Label(body, text="m", bg=BG, fg=DIM,
                             font=("Microsoft YaHei UI", 8))
             unit.grid(row=i, column=3, sticky="w", padx=(2, 6))
-            detail = tk.Label(body, text="", bg=BG, fg=DIM,
-                              font=("Microsoft YaHei UI", 8), anchor="w")
-            detail.grid(row=i, column=4, sticky="w")
-            self.rows[no] = {"dot": dot, "dist": dist, "detail": detail}
-            for w in (dot, cap, dist, unit, detail):
+            self.rows[no] = {"dot": dot, "dist": dist}
+            for w in (dot, cap, dist, unit):
                 w.bind("<Button-1>", self.start_drag)
                 w.bind("<B1-Motion>", self.do_drag)
                 w.bind("<ButtonRelease-1>", self.end_drag)
@@ -255,12 +251,12 @@ class App:
         self.drag = None
 
         self.fit_window()
-        self.root.after(100, self.pump)
+        self._pump_id = self.root.after(100, self.pump)
 
     def fit_window(self, grow_only=False):
         """按实际字体与 DPI 把窗口撑到能完整放下四行，不写死尺寸"""
         self.root.update_idletasks()
-        w = max(360, self.root.winfo_reqwidth() + 8)
+        w = max(212, self.root.winfo_reqwidth() + 16)
         if grow_only and getattr(self, "_w", 0):
             w = max(w, self._w)
         self.status.config(wraplength=max(180, w - 30))
@@ -293,16 +289,22 @@ class App:
 
     # ------------------------------------------------------------ 热键
     def start_hotkey(self):
-        """注册全局热键；换绑时先停旧的再起新的"""
+        """注册全局热键；首选设置里的键，被占用时自动顺延一个可用的"""
         if self.hotkey is not None:
             self.hotkey.stop()
             self.hotkey = None
-        name = (self.cfg.get("hotkey") or "F8").strip()
-        hk = GlobalHotkey(name, lambda: None, self.q)
-        hk.start()
-        self.hotkey = hk
-        if not hk.ok:
-            self.status.config(text="⚠ " + (hk.error or ("热键 %s 不可用" % name)))
+        want = (self.cfg.get("hotkey") or "F8").strip()
+        tried = [want] + [k for k in ("F9", "F10", "F7", "F11", "Insert", "F6") if k != want]
+        for name in tried:
+            hk = GlobalHotkey(name, lambda: None, self.q)
+            if hk.start():
+                self.hotkey = hk
+                self.active_hotkey = name
+                self.q.put(("hotkey-state",
+                            {"name": name, "want": want, "fallback": name != want}))
+                return
+            hk.stop()
+        self.q.put(("hotkey-state", {"name": None, "want": want}))
 
     def toggle_minimize(self):
         """F8：最小化 / 还原（来回切换）"""
@@ -332,12 +334,17 @@ class App:
             elif kind == "hotkey":
                 self.toggle_minimize()
             elif kind == "hotkey-state":
-                if payload.get("ok"):
+                if payload.get("name") is None:
+                    self.status.config(text="⚠ 热键 %s 及备用键都被占用，请在设置里换一个"
+                                       % payload.get("want"))
+                elif payload.get("fallback"):
+                    self.status.config(text="%s 被其他程序占用，已改用 %s（最小化 / 还原）"
+                                       % (payload["want"], payload["name"]))
+                else:
                     self.status.config(text="热键 %s 已生效（最小化 / 还原）" % payload["name"])
-        self.root.after(120, self.pump)
+        self._pump_id = self.root.after(120, self.pump)
 
     def show_result(self, r):
-        marks = sorted(int(m) for m in (self.cfg.get("marks") or []))
         slots = r.get("slots") or {}
 
         if not r.get("ok"):
@@ -345,7 +352,6 @@ class App:
                 row = self.rows[no]
                 row["dist"].config(text="—", fg=OFF)
                 row["dot"].config(fg=OFF)
-                row["detail"].config(text="")
             self.status.config(text="；".join(r.get("warnings") or ["没测出来"]))
             return
 
@@ -356,33 +362,14 @@ class App:
             if not p:
                 row["dist"].config(text="—", fg=OFF)
                 row["dot"].config(fg=OFF)
-                row["detail"].config(text="", fg=DIM)
                 continue
             found += 1
             d = p["dist_m"]
-            mark, off = self.nearest_mark(d, marks)
-            if mark is not None and marks and not (marks[0] <= d <= marks[-1]):
-                mark, off = None, 0
             in_range = self.cfg["min_r"] <= d <= self.cfg["max_r"]
             row["dot"].config(fg=color)
             row["dist"].config(text="%d" % round(d), fg=FG if in_range else BAD)
-            bits = []
-            if mark is None:
-                bits.append("刻度—")
-            elif abs(off) < 0.5:
-                bits.append("刻度%d 精确" % mark)
-            else:
-                bits.append("刻度%d %s%d" % (mark, "偏远" if off > 0 else "偏近",
-                                             int(round(abs(off)))))
-            bits.append("方位%03d°" % (round(p["bearing"]) % 360))
-            if not in_range:
-                bits.append("超程")
-            row["detail"].config(text=" · ".join(bits),
-                                 fg=DIM if in_range else BAD)
 
         msg = []
-        if r.get("spacing"):
-            msg.append("一格 %.0fpx" % r["spacing"])
         if r.get("view_m"):
             msg.append("视野 %.0f m" % r["view_m"])
         msg.append("%d/4 个标记" % found)
@@ -416,7 +403,6 @@ class App:
         for no, name, color in SLOT_DEFS:
             self.rows[no]["dist"].config(text="—", fg=OFF)
             self.rows[no]["dot"].config(fg=OFF)
-            self.rows[no]["detail"].config(text="")
         self.status.config(text=msg[:180])
         if not self.minimized:
             self.fit_window(grow_only=True)
@@ -718,6 +704,11 @@ class App:
         if self.hotkey is not None:
             self.hotkey.stop()
             self.hotkey = None
+        try:
+            if getattr(self, "_pump_id", None):
+                self.root.after_cancel(self._pump_id)
+        except Exception:
+            pass
         self.root.destroy()
 
 
@@ -767,9 +758,8 @@ def main():
                 app.pump()
                 time.sleep(0.05)
             for no, name, color in SLOT_DEFS:
-                print("%d号%s = %s m   %s" % (no, name,
-                                              app.rows[no]["dist"].cget("text"),
-                                              app.rows[no]["detail"].cget("text")))
+                print("%d号%s = %s m" % (no, name,
+                                         app.rows[no]["dist"].cget("text")))
             print("stat  =", app.status.cget("text"))
             if app.hotkey is not None:
                 app.hotkey.stop()
