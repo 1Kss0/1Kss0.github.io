@@ -14,6 +14,8 @@ import queue
 import threading
 import glob
 import traceback
+import ctypes
+from ctypes import wintypes
 
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -53,7 +55,70 @@ DEFAULT_CFG = {
     "alpha": 0.95,
     "pos": None,
     "box": None,
+    "hotkey": "F8",          # 最小化/还原热键
 }
+
+# 允许绑定的按键（避免占用普通字母/数字，影响打字）
+HK_KEYS = {
+    "F1": 0x70, "F2": 0x71, "F3": 0x72, "F4": 0x73, "F5": 0x74, "F6": 0x75,
+    "F7": 0x76, "F8": 0x77, "F9": 0x78, "F10": 0x79, "F11": 0x7A, "F12": 0x7B,
+    "Insert": 0x2D, "Delete": 0x2E, "Home": 0x24, "End": 0x23,
+    "Prior": 0x21, "Next": 0x22, "Print": 0x2C, "Pause": 0x13,
+    "Scroll_Lock": 0x91,
+}
+WM_HOTKEY = 0x0312
+WM_QUIT = 0x0012
+
+
+class GlobalHotkey:
+    """用 Win32 RegisterHotKey 注册全局热键（Tk 的绑定只在窗口有焦点时有效）"""
+
+    def __init__(self, name, callback, queue_):
+        self.name = name
+        self.callback = callback        # 收到热键时调用的函数（在 Tk 主线程执行）
+        self.q = queue_
+        self.ok = False
+        self.error = ""
+        self._thread = None
+        self._tid = None
+        self._id = 0xB0B
+        self._user32 = ctypes.windll.user32
+
+    def start(self):
+        vk = HK_KEYS.get(self.name)
+        if vk is None:
+            self.error = "不支持的按键：%s" % self.name
+            return False
+        self._thread = threading.Thread(target=self._run, args=(vk,), daemon=True)
+        self._thread.start()
+        self._thread.join(1.0)          # 等它注册完，好把失败原因带回界面
+        return self.ok
+
+    def _run(self, vk):
+        user32 = self._user32
+        self._tid = ctypes.windll.kernel32.GetCurrentThreadId()
+        if not user32.RegisterHotKey(None, self._id, 0, vk):
+            self.error = "热键 %s 注册失败（可能被其他程序占用）" % self.name
+            return
+        self.ok = True
+        self.q.put(("hotkey-state", {"ok": True, "name": self.name}))
+        msg = wintypes.MSG()
+        try:
+            while True:
+                r = user32.GetMessageW(ctypes.byref(msg), None, 0, 0)
+                if r == 0 or r == -1:
+                    break
+                if msg.message == WM_HOTKEY and msg.wParam == self._id:
+                    self.q.put(("hotkey", None))
+        finally:
+            user32.UnregisterHotKey(None, self._id)
+
+    def stop(self):
+        try:
+            if self._tid:
+                self._user32.PostThreadMessageW(self._tid, WM_QUIT, 0, 0)
+        except Exception:
+            pass
 
 
 def load_cfg():
@@ -118,9 +183,12 @@ class App:
         self.pending = {}          # path -> [第一次看到的时间, 上次大小]
         self.seen = set()
         self.latest = None         # 最新一张截图路径（不管分析成功与否）
+        self.hotkey = None
+        self.minimized = False
 
         self.build_ui()
         self.start_watcher()
+        self.root.after(300, self.start_hotkey)
 
     # ------------------------------------------------------------ UI
     def build_ui(self):
@@ -223,6 +291,34 @@ class App:
     def end_drag(self, e=None):
         self.drag = None
 
+    # ------------------------------------------------------------ 热键
+    def start_hotkey(self):
+        """注册全局热键；换绑时先停旧的再起新的"""
+        if self.hotkey is not None:
+            self.hotkey.stop()
+            self.hotkey = None
+        name = (self.cfg.get("hotkey") or "F8").strip()
+        hk = GlobalHotkey(name, lambda: None, self.q)
+        hk.start()
+        self.hotkey = hk
+        if not hk.ok:
+            self.status.config(text="⚠ " + (hk.error or ("热键 %s 不可用" % name)))
+
+    def toggle_minimize(self):
+        """F8：最小化 / 还原（来回切换）"""
+        try:
+            if self.root.state() == "iconic" or self.minimized:
+                self.root.deiconify()
+                self.minimized = False
+                self.root.attributes("-topmost", True)
+                self.root.lift()
+                self.fit_window(grow_only=True)
+            else:
+                self.minimized = True
+                self.root.iconify()
+        except Exception:
+            self.minimized = False
+
     def pump(self):
         while True:
             try:
@@ -233,6 +329,11 @@ class App:
                 self.show_result(payload)
             elif kind == "error":
                 self.show_error(payload)
+            elif kind == "hotkey":
+                self.toggle_minimize()
+            elif kind == "hotkey-state":
+                if payload.get("ok"):
+                    self.status.config(text="热键 %s 已生效（最小化 / 还原）" % payload["name"])
         self.root.after(120, self.pump)
 
     def show_result(self, r):
@@ -292,7 +393,8 @@ class App:
         elif r.get("warnings"):
             text += "　⚠ " + "；".join(r["warnings"])
         self.status.config(text=text)
-        self.fit_window(grow_only=True)
+        if not self.minimized:
+            self.fit_window(grow_only=True)
 
     def nearest_mark(self, d, marks):
         """返回 (最接近的刻度, 偏差=刻度-真距)。刻度表为空返回 (None, 0)"""
@@ -316,7 +418,8 @@ class App:
             self.rows[no]["dot"].config(fg=OFF)
             self.rows[no]["detail"].config(text="")
         self.status.config(text=msg[:180])
-        self.fit_window(grow_only=True)
+        if not self.minimized:
+            self.fit_window(grow_only=True)
 
     # ------------------------------------------------------------ 监视
     def start_watcher(self):
@@ -483,6 +586,35 @@ class App:
         al.set(self.cfg["alpha"])
         al.grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=14)
 
+        row += 2
+        tk.Label(w, text="最小化 / 还原热键", bg=BG, fg=DIM,
+                 font=("Microsoft YaHei UI", 9)).grid(row=row, column=0, sticky="w",
+                                                      padx=14, pady=(12, 2))
+        hk_var = tk.StringVar(value=(self.cfg.get("hotkey") or "F8"))
+        hk_fr = tk.Frame(w, bg=BG)
+        hk_fr.grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=14)
+        hk_btn = tk.Button(hk_fr, textvariable=hk_var, bg=BG2, fg=FG, bd=0, width=12,
+                           font=("Consolas", 10, "bold"))
+        hk_btn.pack(side="left")
+        hk_tip = tk.Label(hk_fr, text="点一下再按功能键（F1–F12 等）", bg=BG, fg=DIM,
+                          font=("Microsoft YaHei UI", 8))
+        hk_tip.pack(side="left", padx=(8, 0))
+
+        def capture(ev=None):
+            keysym = getattr(ev, "keysym", None)
+            if keysym in HK_KEYS:
+                hk_var.set(keysym)
+                hk_tip.config(text="已设为 %s" % keysym, fg=OK)
+            elif keysym is not None:
+                hk_tip.config(text="%s 不支持，换 F1–F12 / Insert / Home 等" % keysym, fg=BAD)
+            return "break"
+
+        def begin_capture():
+            hk_tip.config(text="现在按下要绑定的按键…", fg=DIM)
+            w.bind("<KeyPress>", capture)
+
+        hk_btn.config(command=begin_capture)
+
         def apply():
             folder = e.get().strip()
             if folder and not os.path.isdir(folder):
@@ -500,10 +632,12 @@ class App:
                 return
             self.cfg["marks"] = sorted(marks)
             self.cfg["alpha"] = round(float(al.get()), 2)
+            self.cfg["hotkey"] = hk_var.get()
             save_cfg(self.cfg)
             self.root.attributes("-alpha", self.cfg["alpha"])
             self.seen = set(self.list_files())
             w.destroy()
+            self.start_hotkey()
             self.reanalyze_latest()
 
         row += 2
@@ -581,6 +715,9 @@ class App:
         self.cfg["pos"] = [self.root.winfo_x(), self.root.winfo_y()]
         save_cfg(self.cfg)
         self.stop = True
+        if self.hotkey is not None:
+            self.hotkey.stop()
+            self.hotkey = None
         self.root.destroy()
 
 
@@ -634,6 +771,8 @@ def main():
                                               app.rows[no]["dist"].cget("text"),
                                               app.rows[no]["detail"].cget("text")))
             print("stat  =", app.status.cget("text"))
+            if app.hotkey is not None:
+                app.hotkey.stop()
             app.stop = True
             app.root.destroy()
             return
