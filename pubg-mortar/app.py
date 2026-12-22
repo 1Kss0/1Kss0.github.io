@@ -7,7 +7,6 @@
 """
 import os
 import sys
-import re
 import json
 import time
 import queue
@@ -383,22 +382,6 @@ class App:
         if not self.minimized:
             self.fit_window(grow_only=True)
 
-    def nearest_mark(self, d, marks):
-        """返回 (最接近的刻度, 偏差=刻度-真距)。刻度表为空返回 (None, 0)"""
-        if not marks:
-            return None, 0
-        marks = sorted(marks)
-        lo, hi = 0, len(marks) - 1
-        while hi - lo > 1:
-            mid = (lo + hi) // 2
-            if marks[mid] < d:
-                lo = mid
-            else:
-                hi = mid
-        cand = [marks[lo], marks[hi]]
-        best = min(cand, key=lambda m: abs(m - d))
-        return best, best - d
-
     def show_error(self, msg):
         for no, name, color in SLOT_DEFS:
             self.rows[no]["dist"].config(text="—", fg=OFF)
@@ -539,31 +522,6 @@ class App:
                            font=("Microsoft YaHei UI", 9)).pack(side="left", padx=(0, 12))
 
         row += 2
-        tk.Label(w, text="一格 = 米　/　射程范围 米", bg=BG, fg=DIM,
-                 font=("Microsoft YaHei UI", 9)).grid(row=row, column=0, sticky="w", padx=14, pady=(12, 2))
-        fr2 = tk.Frame(w, bg=BG)
-        fr2.grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=14)
-        cell = tk.Entry(fr2, width=5, bg=BG2, fg=FG, insertbackground=FG, bd=0, font=("Consolas", 10))
-        cell.insert(0, str(int(self.cfg["cell_m"])))
-        cell.pack(side="left")
-        tk.Label(fr2, text="  m    射程", bg=BG, fg=DIM, font=("Microsoft YaHei UI", 9)).pack(side="left")
-        mn = tk.Entry(fr2, width=5, bg=BG2, fg=FG, insertbackground=FG, bd=0, font=("Consolas", 10))
-        mn.insert(0, str(int(self.cfg["min_r"])))
-        mn.pack(side="left", padx=(6, 2))
-        tk.Label(fr2, text="—", bg=BG, fg=DIM).pack(side="left")
-        mx = tk.Entry(fr2, width=5, bg=BG2, fg=FG, insertbackground=FG, bd=0, font=("Consolas", 10))
-        mx.insert(0, str(int(self.cfg["max_r"])))
-        mx.pack(side="left", padx=(2, 0))
-
-        row += 2
-        tk.Label(w, text="迫击炮刻度表（从小到大，逗号/空格分隔）", bg=BG, fg=DIM,
-                 font=("Microsoft YaHei UI", 9)).grid(row=row, column=0, sticky="w", padx=14, pady=(12, 2))
-        mt = tk.Text(w, width=48, height=4, bg=BG2, fg=FG, insertbackground=FG, bd=0,
-                     font=("Consolas", 9), wrap="word")
-        mt.insert("1.0", ", ".join(str(m) for m in sorted(self.cfg.get("marks") or [])))
-        mt.grid(row=row + 1, column=0, columnspan=2, sticky="w", padx=14)
-
-        row += 2
         tk.Label(w, text="窗口透明度 %.2f" % self.cfg["alpha"], bg=BG, fg=DIM,
                  font=("Microsoft YaHei UI", 9)).grid(row=row, column=0, sticky="w", padx=14, pady=(12, 0))
         al = tk.Scale(w, from_=0.45, to=1.0, resolution=0.05, orient="horizontal",
@@ -608,15 +566,6 @@ class App:
                 return
             self.cfg["folder"] = folder
             self.cfg["anchor"] = anchor_var.get()
-            try:
-                self.cfg["cell_m"] = float(cell.get())
-                self.cfg["min_r"] = float(mn.get())
-                self.cfg["max_r"] = float(mx.get())
-                marks = [int(x) for x in re.split(r"[,\s，、]+", mt.get("1.0", "end").strip()) if x]
-            except ValueError:
-                messagebox.showerror("数字不对", "数字框和刻度表里都只能填数字")
-                return
-            self.cfg["marks"] = sorted(marks)
             self.cfg["alpha"] = round(float(al.get()), 2)
             self.cfg["hotkey"] = hk_var.get()
             save_cfg(self.cfg)
@@ -628,74 +577,12 @@ class App:
 
         row += 2
         fr3 = tk.Frame(w, bg=BG)
-        fr3.grid(row=row, column=0, columnspan=2, sticky="e", padx=14, pady=14)
-        tk.Button(fr3, text="手动框选小地图", bg=BG2, fg=DIM, bd=0,
-                  font=("Microsoft YaHei UI", 9),
-                  command=lambda: self.pick_box(w)).pack(side="left", padx=(0, 8))
+        fr3.grid(row=row, column=0, columnspan=2, sticky="e", padx=14, pady=(16, 14))
         tk.Button(fr3, text="取消", bg=BG2, fg=FG, bd=0, font=("Microsoft YaHei UI", 9),
                   command=w.destroy).pack(side="left", padx=(0, 8))
         tk.Button(fr3, text="保存", bg=ACC, fg="#221500", bd=0,
                   font=("Microsoft YaHei UI", 9, "bold"),
                   command=apply).pack(side="left")
-
-    def pick_box(self, parent):
-        """手动框选：兜底方案，自动识别失败时用"""
-        files = self.list_files()
-        if not files:
-            messagebox.showwarning("没有截图", "文件夹里没有截图")
-            return
-        path = max(files, key=os.path.getmtime)
-        try:
-            from PIL import Image, ImageTk
-        except Exception as ex:
-            messagebox.showerror("缺 Pillow", str(ex))
-            return
-
-        img = Image.open(path)
-        iw, ih = img.size
-        maxw, maxh = 1100, 720
-        k = min(maxw / iw, maxh / ih, 1.0)
-        disp = img.resize((int(iw * k), int(ih * k)), Image.LANCZOS)
-
-        win = tk.Toplevel(parent)
-        win.title("框选小地图 · 拖一个框把右下角小地图圈住")
-        win.configure(bg=BG)
-        win.attributes("-topmost", True)
-        cv = tk.Canvas(win, width=disp.width, height=disp.height, bg="#000",
-                       cursor="crosshair", highlightthickness=0)
-        cv.pack()
-        photo = ImageTk.PhotoImage(disp)
-        cv.create_image(0, 0, image=photo, anchor="nw")
-        cv.image = photo
-
-        st = {}
-
-        def down(ev):
-            st["x0"], st["y0"] = ev.x, ev.y
-            if "rect" in st:
-                cv.delete(st["rect"])
-            st["rect"] = cv.create_rectangle(ev.x, ev.y, ev.x, ev.y, outline=ACC, width=2)
-
-        def move(ev):
-            if "rect" in st:
-                cv.coords(st["rect"], st["x0"], st["y0"], ev.x, ev.y)
-
-        def up(ev):
-            x0, y0, x1, y1 = st["x0"], st["y0"], ev.x, ev.y
-            L, T = int(min(x0, x1) / k), int(min(y0, y1) / k)
-            R, B = int(max(x0, x1) / k), int(max(y0, y1) / k)
-            if R - L < 60 or B - T < 60:
-                messagebox.showwarning("框太小", "再框大一点")
-                return
-            self.cfg["box"] = [L, T, R, B]
-            save_cfg(self.cfg)
-            win.destroy()
-            messagebox.showinfo("已保存", "小地图框：%d,%d - %d,%d\n下次识别失败会用它"
-                                % (L, T, R, B))
-
-        cv.bind("<Button-1>", down)
-        cv.bind("<B1-Motion>", move)
-        cv.bind("<ButtonRelease-1>", up)
 
     def on_close(self):
         self.cfg["pos"] = [self.root.winfo_x(), self.root.winfo_y()]
