@@ -251,6 +251,16 @@ class App:
         self.status.bind("<B1-Motion>", self.do_drag)
         self.status.bind("<ButtonRelease-1>", self.end_drag)
 
+        self.tip = tk.Label(
+            self.root,
+            text="按住 W / S 可快速调整距离，打击目标偏高时增加距离，偏低时减少距离",
+            bg=BG, fg="#5f6e7d", font=("Microsoft YaHei UI", 8),
+            justify="left", wraplength=180, anchor="nw")
+        self.tip.pack(anchor="w", padx=14, pady=(6, 8))
+        self.tip.bind("<Button-1>", self.start_drag)
+        self.tip.bind("<B1-Motion>", self.do_drag)
+        self.tip.bind("<ButtonRelease-1>", self.end_drag)
+
         self.drag = None
 
         self.fit_window()
@@ -263,6 +273,7 @@ class App:
         if grow_only and getattr(self, "_w", 0):
             w = max(w, self._w)
         self.status.config(wraplength=max(180, w - 30))
+        self.tip.config(wraplength=max(170, w - 30))
         self.root.update_idletasks()
         h = max(250, self.root.winfo_reqheight() + 10)
         if grow_only and getattr(self, "_h", 0):
