@@ -500,6 +500,15 @@ class App:
         self.status.config(text="重新分析 " + os.path.basename(f))
         threading.Thread(target=self.process, args=(f,), daemon=True).start()
 
+    def clear_display(self, text="等待新的 F12 截图…"):
+        """把四行距离清空，回到“还没截图”的状态"""
+        for no, name, color in SLOT_DEFS:
+            self.rows[no]["dist"].config(text="—", fg=OFF)
+            self.rows[no]["dot"].config(fg=OFF)
+        self.status.config(text=text)
+        if not self.minimized:
+            self.fit_window(grow_only=True)
+
     # ------------------------------------------------------------ 设置
     def open_settings(self):
         w = tk.Toplevel(self.root)
@@ -588,9 +597,10 @@ class App:
             save_cfg(self.cfg)
             self.root.attributes("-alpha", self.cfg["alpha"])
             self.seen = set(self.list_files())
+            self.pending.clear()
             w.destroy()
             self.start_hotkey()
-            self.reanalyze_latest()
+            self.clear_display("设置已保存 · 等待新的 F12 截图")
 
         row += 2
         fr3 = tk.Frame(w, bg=BG)
