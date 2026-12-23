@@ -19,7 +19,11 @@ from ctypes import wintypes
 import tkinter as tk
 from tkinter import filedialog, messagebox
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+# 打包成 exe 后，配置要放在 exe 旁边而不是临时解包目录
+if getattr(sys, "frozen", False):
+    HERE = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import core  # noqa: E402
 
@@ -372,6 +376,8 @@ class App:
         if r.get("view_m"):
             msg.append("视野 %.0f m" % r["view_m"])
         msg.append("%d/4 个标记" % found)
+        if r.get("dots"):
+            msg.append("忽略 %d 个队友圆点" % r["dots"])
         text = " · ".join(msg)
         if not found:
             text = "没找到标记（右键地图打点，1黄2橙3蓝4绿）" + (

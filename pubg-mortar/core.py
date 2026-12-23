@@ -217,6 +217,47 @@ def slot_of(h):
     return best
 
 
+def blob_shape(b):
+    """按形状区分「标点 pin」和「队友圆点」。
+
+    标点 = 水滴形，底下有尖尖；队友 = 圆形（中间常压着白色数字，所以看每行
+    「最左到最右」的跨度，而不是像素个数，避免被数字挖空干扰）。
+    返回 0-3 分，>=2 判为标点。
+    """
+    w = b["x1"] - b["x0"] + 1
+    h = b["y1"] - b["y0"] + 1
+    span = {}
+    for (y, x) in b["comp"]:
+        r = span.get(y)
+        if r is None:
+            span[y] = [x, x]
+        else:
+            if x < r[0]:
+                r[0] = x
+            if x > r[1]:
+                r[1] = x
+    ext = [(span[y][1] - span[y][0] + 1) if y in span else 0
+           for y in range(b["y0"], b["y1"] + 1)]
+    mx = max(ext) or 1
+    hw = h / float(w)
+    i78 = int((len(ext) - 1) * 0.78)
+    i90 = int((len(ext) - 1) * 0.90)
+    taper78 = ext[i78] / float(mx)
+    taper90 = ext[i90] / float(mx)
+    score = 0
+    if hw >= 1.15:
+        score += 1
+    if taper78 <= 0.70:
+        score += 1
+    if taper90 <= 0.50:
+        score += 1
+    return {
+        "hw": round(hw, 2), "taper78": round(taper78, 2),
+        "taper90": round(taper90, 2),
+        "score": score, "is_pin": score >= 2,
+    }
+
+
 def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
     img = Image.open(path).convert("RGB")
     rgb = np.asarray(img).astype(np.float32)
@@ -226,6 +267,7 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
         "ok": False, "file": str(path), "size": list(img.size),
         "box": None, "spacing": 0.0, "px_per_m": 0.0, "cells": 0.0,
         "pins": [], "chosen": None, "warnings": [], "box_source": None,
+        "dots": 0,
     }
 
     found = find_minimap(gray)
@@ -259,13 +301,14 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
     cx, cy = (L + R) / 2.0, (T + B) / 2.0
     res["center"] = [round(cx, 1), round(cy, 1)]
 
-    blobs = [b for b in label_blobs(vivid_mask(rgb, box)) if 60 <= b["area"] <= 4000]
+    blobs = [b for b in label_blobs(vivid_mask(rgb, box)) if 120 <= b["area"] <= 4000]
 
     pins = []
+    dots = []
     for b in blobs:
         w = b["x1"] - b["x0"] + 1
         h = b["y1"] - b["y0"] + 1
-        if not (10 <= w <= 70 and 10 <= h <= 70):
+        if not (12 <= w <= 70 and 16 <= h <= 70):
             continue
         if math.hypot(b["cx"] - cx, b["cy"] - cy) < 22:   # 玩家自己的圆点
             continue
@@ -273,7 +316,8 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
         tip_x = float(np.mean([p[1] for p in b["comp"] if p[0] == tip_y]))
         hue = blob_hue(rgb, b["comp"])
         no, cname = slot_of(hue)
-        pins.append({
+        shape = blob_shape(b)
+        rec = {
             "area": b["area"], "w": w, "h": h,
             "cx": round(b["cx"], 1), "cy": round(b["cy"], 1),
             "tip": [round(tip_x, 1), float(tip_y)],
@@ -281,7 +325,15 @@ def analyze(path, anchor="tip", cell_m=CELL_M, box=None):
             "d_center": round(math.hypot(b["cx"] - cx, b["cy"] - cy), 1),
             "hue": None if hue is None else round(hue, 1),
             "slot": no, "color": cname,
-        })
+            "shape": shape,
+        }
+        if shape["is_pin"]:
+            pins.append(rec)
+        else:
+            dots.append(rec)
+
+    res["dots"] = len(dots)
+    res["dot_list"] = dots
 
     for p in pins:
         ax, ay = (p["tip"] if anchor == "tip" else p["head"])
